@@ -3,6 +3,7 @@ package com.campuslab.report.config;
 import com.campuslab.report.messaging.EventoInvalidoException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.TopicConfig;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,6 +13,7 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.RetryListener;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 
 /**
@@ -47,9 +49,25 @@ public class KafkaConsumerConfig {
 
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff);
         handler.addNotRetryableExceptions(EventoInvalidoException.class);
-        handler.setRetryListeners((record, ex, intento) ->
-                log.warn("Reintento {}/{} de {}-{}@{} (key={}): {}", intento, maxReintentos,
-                        record.topic(), record.partition(), record.offset(), record.key(), causaRaiz(ex)));
+        handler.setRetryListeners(new RetryListener() {
+            @Override
+            public void failedDelivery(ConsumerRecord<?, ?> record, Exception ex, int intento) {
+                log.warn("Intento {} fallido de {}-{}@{} (key={}, max {} reintentos): {}", intento,
+                        record.topic(), record.partition(), record.offset(), record.key(), maxReintentos, causaRaiz(ex));
+            }
+
+            @Override
+            public void recovered(ConsumerRecord<?, ?> record, Exception ex) {
+                log.error("Mensaje {}-{}@{} (key={}) enviado a {}: {}", record.topic(), record.partition(),
+                        record.offset(), record.key(), dltDe(record.topic(), groupId), causaRaiz(ex));
+            }
+
+            @Override
+            public void recoveryFailed(ConsumerRecord<?, ?> record, Exception original, Exception failure) {
+                log.error("No se pudo enviar {}-{}@{} a la DLT; se reintentara: {}", record.topic(),
+                        record.partition(), record.offset(), causaRaiz(failure));
+            }
+        });
         return handler;
     }
 
