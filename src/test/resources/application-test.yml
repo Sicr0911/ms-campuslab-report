@@ -17,6 +17,9 @@ spring:
     enabled: false
   kafka:
     bootstrap-servers: localhost:9092
+    admin:
+      # Sin broker: KafkaAdmin no intenta crear la DLT
+      auto-create: false
 
 campuslab:
   kafka:

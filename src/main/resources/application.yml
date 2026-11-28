@@ -44,13 +44,43 @@ spring:
         jwt:
           issuer-uri: ${AUTH_ISSUER_URI:https://login.microsoftonline.com/c75374e8-15d8-446b-8c6c-291120e0c761/v2.0}
 
-  # Broker externo (mismo cluster Kafka de infra/kafka que usa bookings como
-  # productor). group-id "report-svc" coincide con el sufijo de la
-  # dead-letter topic propia de este servicio (bookings.events.report-svc.DLT).
+  # Cliente Kafka (mismo cluster de infra/kafka). Con el compose local:
+  #   KAFKA_BOOTSTRAP_SERVERS=localhost:29092,localhost:29093,localhost:29094
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:100.26.47.196:9092}
+    client-id: ms-campuslab-report
     consumer:
+      # Grupo propio (distinto de audit-svc): report recibe su propia copia
+      # de cada evento de bookings.events. Con varias instancias/hilos de
+      # report, las 3 particiones se reparten entre ellos (balanceo). Es
+      # tambien el sufijo de su DLT (bookings.events.report-svc.DLT).
       group-id: report-svc
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # El JSON se convierte y valida en EventParser (DTO tipado).
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Un grupo nuevo (o reseteado) reconstruye los KPIs desde el inicio.
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      properties:
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+        session.timeout.ms: 45000
+        heartbeat.interval.ms: 3000
+        max.poll.interval.ms: 300000
+    # Productor usado solo para reenviar mensajes fallidos a la DLT.
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+    listener:
+      ack-mode: record
+      concurrency: ${KAFKA_LISTENER_CONCURRENCY:3}
+      missing-topics-fatal: false
+    admin:
+      fail-fast: false
 
 management:
   endpoints:
@@ -63,6 +93,17 @@ management:
   health:
     kafka:
       enabled: false
+
+campuslab:
+  kafka:
+    topics:
+      bookings-events: bookings.events
+    retry:
+      max-attempts: 3
+      initial-interval-ms: 1000
+    dlt:
+      replicas: ${KAFKA_TOPIC_REPLICAS:3}
+      retention-ms: 1209600000   # 14 dias
 
 logging:
   level:
